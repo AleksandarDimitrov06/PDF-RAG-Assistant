@@ -32,3 +32,29 @@ class RustFSService:
             Body=file_bytes,
             ContentType="application/pdf",
         )
+
+
+    def get_pdfs_from_session(self, session_id: str):
+        documents = []
+        session_prefix = f"{session_id}/"
+
+        paginator = self.client.get_paginator("list_objects_v2")
+
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=session_prefix):
+            for obj in page.get("Contents",[]):
+                key = obj["Key"]
+
+                parts = key.split("/",2)
+                if len(parts) != 3:
+                    continue
+
+                _, document_hash, filename =parts
+                documents.append({
+                    "filename": filename,
+                    "document_hash":document_hash,
+                    "size": obj["Size"],
+                    "last_modified": obj["LastModified"].isoformat(),
+                })
+
+
+        return sorted(documents, key=lambda document: document["last_modified"],reverse=True)

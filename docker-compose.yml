@@ -43,18 +43,6 @@ services:
       - rustfs
     restart: unless-stopped
 
-  streamlit:
-    build: .
-    container_name: streamlit_rag_app
-    command: streamlit run app.py --server.port=8501 --server.address=0.0.0.0
-    ports:
-      - "8501:8501"
-    environment:
-      API_URL: http://fastapi:8000
-    depends_on:
-      - fastapi
-    restart: unless-stopped
-
   frontend:
     build: ./frontend
     container_name: react_rag_app

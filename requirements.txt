@@ -11,4 +11,3 @@ fastapi
 boto3
 uvicorn
 python-multipart
-streamlit==1.57.0

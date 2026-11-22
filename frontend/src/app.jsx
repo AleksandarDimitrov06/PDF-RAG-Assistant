@@ -83,6 +83,19 @@ const SparkIcon = () => (
   </Icon>
 );
 
+function formatFileSize(bytes) {
+  if (!bytes) return "0 KB";
+
+  const kilobytes = bytes / 1024;
+
+  if (kilobytes < 1024) {
+    return `${Math.round(kilobytes)} KB`;
+  }
+
+  return `${(kilobytes / 1024).toFixed(1)} MB`;
+}
+
+
 export default function App() {
   const [sessionId] = useState(getSessionId);
   const [doc, setDoc] = useState(null); // { name, hash, url }
@@ -93,18 +106,29 @@ export default function App() {
   const [pending, setPending] = useState(false);
   const [input, setInput] = useState("");
   const [copiedId, setCopiedId] = useState(null);
+  const [documents, setDocuments] = useState([]);
+  const [documentsLoading, setDocumentsLoading] = useState(false);
+  const [documentsError, setDocumentsError] = useState("");
 
   const fileInput = useRef(null);
   const endRef = useRef(null);
   const textareaRef = useRef(null);
+  const blobUrls = useRef({}); // document_hash -> object URL for PDFs uploaded in this page visit
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, pending]);
 
+  // Revoke object URLs only when the whole app unmounts, so switching
+  // between documents can reuse them.
   useEffect(() => {
-    return () => doc?.url && URL.revokeObjectURL(doc.url);
-  }, [doc]);
+    const urls = blobUrls.current;
+    return () => Object.values(urls).forEach((u) => URL.revokeObjectURL(u));
+  }, []);
+
+  useEffect(() => {
+    loadDocuments();
+  }, [sessionId]);
 
   async function uploadFile(file) {
     if (!file) return;
@@ -123,7 +147,12 @@ export default function App() {
       );
       if (!res.ok) throw new Error(await readError(res));
       const result = await res.json();
-      setDoc({ name: file.name, hash: result.document_hash, url: URL.createObjectURL(file) });
+      const url = URL.createObjectURL(file);
+      if (blobUrls.current[result.document_hash]) {
+        URL.revokeObjectURL(blobUrls.current[result.document_hash]);
+      }
+      blobUrls.current[result.document_hash] = url;
+      setDoc({ name: file.name, hash: result.document_hash, url });
       setMessages([
         {
           id: newId(),
@@ -131,6 +160,7 @@ export default function App() {
           content: result.message || "Document ready.",
         },
       ]);
+      await loadDocuments();
     } catch (err) {
       setUploadError(`Could not upload the PDF. ${err.message}`);
     } finally {
@@ -204,6 +234,40 @@ export default function App() {
     setUploadError("");
   }
 
+  async function loadDocuments() {
+    setDocumentsLoading(true);
+    setDocumentsError("");
+    try {
+      const res = await fetch(
+        `${API}/documents?session_id=${encodeURIComponent(sessionId)}`
+      );
+      if (!res.ok) throw new Error(await readError(res));
+      const data = await res.json();
+      // Accept either [...] or { documents: [...] } and a few common field names.
+      const list = Array.isArray(data) ? data : data.documents ?? [];
+      setDocuments(
+        list.map((d) => ({
+          hash: d.document_hash ?? d.hash,
+          name: d.filename ?? d.name ?? "Untitled.pdf",
+          size: d.size ?? d.file_size,
+        }))
+      );
+    } catch (err) {
+      setDocumentsError(`Could not load documents. ${err.message}`);
+    } finally {
+      setDocumentsLoading(false);
+    }
+  }
+
+  function selectDocument(item) {
+    if (pending || doc?.hash === item.hash) return;
+    setUploadError("");
+    setDoc({ name: item.name, hash: item.hash, url: blobUrls.current[item.hash] || null });
+    setMessages([
+      { id: newId(), role: "system", content: `Now asking about ${item.name}.` },
+    ]);
+  }
+
   return (
     <div className="app">
       <section className="pane doc-pane" aria-label="Document">
@@ -219,6 +283,44 @@ export default function App() {
             </button>
           )}
         </header>
+        
+        <div className="document-library">
+          <div className="document-library-head">
+            <span className="section-label">Session documents</span>
+            <span className="document-count">{documents.length}</span>
+          </div>
+
+          {documentsError ? (
+            <p className="library-state is-error">{documentsError}</p>
+          ) : documentsLoading && documents.length === 0 ? (
+            <p className="library-state">Loading documents…</p>
+          ) : documents.length === 0 ? (
+            <p className="library-state">No PDFs uploaded in this session.</p>
+          ) : (
+            <div className="document-list">
+              {documents.map((item) => {
+                const active = doc?.hash === item.hash;
+                return (
+                  <button
+                    type="button"
+                    key={item.hash}
+                    className={`document-card ${active ? "is-active" : ""}`}
+                    onClick={() => selectDocument(item)}
+                    aria-pressed={active}
+                  >
+                    <span className="document-card-icon"><FileIcon /></span>
+                    <span className="document-card-info">
+                      <span className="document-card-name" title={item.name}>{item.name}</span>
+                      {item.size ? (
+                        <span className="document-card-meta">{formatFileSize(item.size)}</span>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {doc ? (
           <>
@@ -226,7 +328,14 @@ export default function App() {
               <FileIcon />
               <span>{doc.name}</span>
             </p>
-            <iframe className="viewer" src={doc.url} title={doc.name} />
+            {doc.url ? (
+              <iframe className="viewer" src={doc.url} title={doc.name} />
+            ) : (
+              <div className="viewer viewer-empty">
+                <p>Preview isn't available for documents from an earlier visit.</p>
+                <p>You can still ask questions about it.</p>
+              </div>
+            )}
           </>
         ) : (
           <div
