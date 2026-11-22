@@ -58,3 +58,15 @@ class RustFSService:
 
 
         return sorted(documents, key=lambda document: document["last_modified"],reverse=True)
+
+
+    def get_pdf_object(self, session_id: str, document_hash: str, filename: str):
+        object_key = f"{session_id}/{document_hash}/{filename}"
+        try:
+            response = self.client.get_object(Bucket=self.bucket, Key=object_key)
+            return response["Body"].read()
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "NoSuchKey":
+                return None
+            else:
+                raise

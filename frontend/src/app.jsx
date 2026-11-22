@@ -262,7 +262,10 @@ export default function App() {
   function selectDocument(item) {
     if (pending || doc?.hash === item.hash) return;
     setUploadError("");
-    setDoc({ name: item.name, hash: item.hash, url: blobUrls.current[item.hash] || null });
+
+    const previewUrl = blobUrls.current[item.hash] || `${API}/documents/file?session_id=${encodeURIComponent(sessionId)}&document_hash=${encodeURIComponent(item.hash)}&filename=${encodeURIComponent(item.name)}`;
+
+    setDoc({ name: item.name, hash: item.hash, url: previewUrl });
     setMessages([
       { id: newId(), role: "system", content: `Now asking about ${item.name}.` },
     ]);

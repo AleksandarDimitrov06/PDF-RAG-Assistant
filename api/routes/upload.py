@@ -19,14 +19,13 @@ async def upload_pdf(session_id: str = Query(...),
     file_bytes = await file.read()
     document_hash = hashlib.sha256(file_bytes).hexdigest()
 
-    object_key = f"{session_id}/{document_hash}/{file.filename}"
-    dependencies.rustfs_service.upload_pdf(file_bytes, object_key)
-
     with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as temp_file:
         temp_file.write(file_bytes)
         temp_path = temp_file.name 
     try:
         dependencies.vector_service.process_and_index_pdf(temp_path, session_id, file.filename, document_hash)
+        object_key = f"{session_id}/{document_hash}/{file.filename}"
+        dependencies.rustfs_service.upload_pdf(file_bytes, object_key)
     finally:
         os.unlink(temp_path)
 
