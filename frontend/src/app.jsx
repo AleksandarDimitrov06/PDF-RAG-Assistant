@@ -327,10 +327,6 @@ export default function App() {
 
         {doc ? (
           <>
-            <p className="file-name" title={doc.name}>
-              <FileIcon />
-              <span>{doc.name}</span>
-            </p>
             {doc.url ? (
               <iframe className="viewer" src={doc.url} title={doc.name} />
             ) : (

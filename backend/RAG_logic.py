@@ -8,12 +8,10 @@ from backend.memory import get_session_history
 
 class RAGCore:
     def __init__(self,llms_service):
-        self.llm = llms_service.llm
-        self.question_rewrite_llm = llms_service.question_rewrite_llm
-    
-    def build_rag_chain(self, retriever):
+        self._llm = llms_service.llm
+        self._question_rewrite_llm = llms_service.question_rewrite_llm
 
-        question_prompt = ChatPromptTemplate.from_messages([
+        self._question_prompt = ChatPromptTemplate.from_messages([
             ("system",
             "Given the chat history and the latest user question, "
             "rewrite the latest question so it can be understood without the chat history."
@@ -23,31 +21,34 @@ class RAGCore:
             ("human", "{input}"),
         ])
 
-        history_aware_retriever = create_history_aware_retriever(
-            self.question_rewrite_llm,
-            retriever,
-            question_prompt
-        )
-
-
-        prompt = ChatPromptTemplate.from_messages([
+        self._answer_prompt = ChatPromptTemplate.from_messages([
             ("system",
-             "You are a helpful assistant. Answer the question using ONLY the "
-             "context below. Be concise. If the answer is not in the context "
-             "say: 'I don't have that information'."
-             "\n\nContext:\n{context}"),
-             MessagesPlaceholder("chat_history"),
+                "You are a helpful assistant. Answer the question using ONLY the "
+                "context below. Be concise. If the answer is not in the context "
+                "say: 'I don't have that information'."
+                "\n\nContext:\n{context}"),
+                MessagesPlaceholder("chat_history"),
             ("human", "{input}"),
         ])
 
-        question_answer_chain = create_stuff_documents_chain(
-            self.llm,
-            prompt,
+        self._question_answer_chain = create_stuff_documents_chain(
+            self._llm,
+            self._answer_prompt,
+        )
+
+
+    
+    def build_rag_chain(self, retriever):
+
+        history_aware_retriever = create_history_aware_retriever(
+            self._question_rewrite_llm,
+            retriever,
+            self._question_prompt
         )
 
         rag_chain = create_retrieval_chain(
             history_aware_retriever,
-            question_answer_chain
+            self._question_answer_chain
         )
 
         return RunnableWithMessageHistory(
