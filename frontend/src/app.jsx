@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
+
 
 const API = "/api"; // proxied to FastAPI by vite.config.js
 
@@ -77,11 +81,28 @@ const SendIcon = () => (
     <path d="m5 12 7-7 7 7" />
   </Icon>
 );
+const ChevronIcon = () => (
+  <Icon>
+    <path d="m6 9 6 6 6-6" />
+  </Icon>
+);
+const CheckIcon = () => (
+  <Icon>
+    <path d="m5 12.5 4.5 4.5L19 7.5" />
+  </Icon>
+);
 const SparkIcon = () => (
   <Icon>
     <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
   </Icon>
 );
+const TrashBinIcon = () =>(
+  <Icon>
+    <path d="M3 6h18" />
+    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+    <path d="M10 11v6M14 11v6" />
+  </Icon>
+)
 
 function formatFileSize(bytes) {
   if (!bytes) return "0 KB";
@@ -109,6 +130,10 @@ export default function App() {
   const [documents, setDocuments] = useState([]);
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [documentsError, setDocumentsError] = useState("");
+  const [docPaneWidth, setDocPaneWidth] = useState(null);
+  const appRef = useRef(null);
+  const [deletingHash, setDeletingHash] = useState(null);
+  const [deleteError, setDeleteError] = useState("");
 
   const fileInput = useRef(null);
   const endRef = useRef(null);
@@ -165,6 +190,41 @@ export default function App() {
       setUploadError(`Could not upload the PDF. ${err.message}`);
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function deleteSessionDocument(item) {
+    if (!window.confirm(`Delete "${item.name}" from this session?`)) return;
+
+    setDeletingHash(item.hash);
+    setDeleteError("");
+    try {
+      const params = new URLSearchParams({
+        session_id: sessionId,
+        document_hash: item.hash,
+        filename: item.name,
+      });
+      const res = await fetch(`${API}/documents/file/delete?${params}`, {
+        method: "POST",
+      });
+      if (!res.ok) throw new Error(await readError(res));
+
+      setDocuments((prev) =>
+        prev.filter((document) => !(document.hash === item.hash && document.name === item.name))
+      );
+
+      if (doc?.hash === item.hash && doc?.name === item.name) {
+        replaceDocument();
+      }
+
+      if (blobUrls.current[item.hash]) {
+        URL.revokeObjectURL(blobUrls.current[item.hash]);
+        delete blobUrls.current[item.hash];
+      }
+    } catch (err) {
+      setDeleteError(`Could not delete the document. ${err.message}`);
+    } finally {
+      setDeletingHash(null);
     }
   }
 
@@ -271,8 +331,28 @@ export default function App() {
     ]);
   }
 
+  function resizePanes(e) {
+    const app = appRef.current;
+    if (!app || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+
+    const rect = app.getBoundingClientRect();
+    const contentWidth = rect.width - 28; // .app има padding 14px от двете страни
+    const maxDocWidth = contentWidth - 10 - 360; // разделител 10px, чат минимум 360px
+
+    if (maxDocWidth < 300) return;
+
+    const requestedWidth = e.clientX - rect.left - 14;
+    setDocPaneWidth(Math.min(Math.max(requestedWidth, 300), maxDocWidth));
+  }
+
   return (
-    <div className="app">
+    <div 
+      className="app"
+      ref={appRef}
+      style={{
+        "--doc-pane-width": docPaneWidth ? `${docPaneWidth}px` : undefined,
+      }}
+    >
       <section className="pane doc-pane" aria-label="Document">
         <header className="pane-head">
           <div className="brand">
@@ -287,11 +367,21 @@ export default function App() {
           )}
         </header>
         
-        <div className="document-library">
-          <div className="document-library-head">
-            <span className="section-label">Session documents</span>
-            <span className="document-count">{documents.length}</span>
-          </div>
+        <details className="document-library">
+          <summary className="document-library-head">
+            <span className="document-library-title">
+              <span className="section-label">Session documents</span>
+              <span className="document-count">{documents.length}</span>
+            </span>
+            <span className="document-library-current" title={doc?.name ?? ""}>
+              {doc?.name ?? "No document selected"}
+            </span>
+            <span className="document-library-chevron"><ChevronIcon /></span>
+          </summary>
+
+          {deleteError && (
+            <p className="library-state is-error" role="alert">{deleteError}</p>
+          )}
 
           {documentsError ? (
             <p className="library-state is-error">{documentsError}</p>
@@ -304,26 +394,52 @@ export default function App() {
               {documents.map((item) => {
                 const active = doc?.hash === item.hash;
                 return (
-                  <button
-                    type="button"
-                    key={item.hash}
-                    className={`document-card ${active ? "is-active" : ""}`}
-                    onClick={() => selectDocument(item)}
-                    aria-pressed={active}
+                  <div
+                    className="document-card-row"
+                    key={`${item.hash}-${item.name}`}
                   >
-                    <span className="document-card-icon"><FileIcon /></span>
-                    <span className="document-card-info">
-                      <span className="document-card-name" title={item.name}>{item.name}</span>
-                      {item.size ? (
-                        <span className="document-card-meta">{formatFileSize(item.size)}</span>
-                      ) : null}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      className={`document-card ${active ? "is-active" : ""}`}
+                      onClick={() => selectDocument(item)}
+                      aria-pressed={active}
+                    >
+                      <span className="document-card-icon"><FileIcon /></span>
+                      <span className="document-card-info">
+                        <span className="document-card-name" title={item.name}>
+                          {item.name}
+                        </span>
+                        {item.size ? (
+                          <span className="document-card-meta">
+                            {formatFileSize(item.size)}
+                          </span>
+                        ) : null}
+                      </span>
+                      {active && (
+                        <span className="document-card-check"><CheckIcon /></span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      className="document-delete"
+                      onClick={() => deleteSessionDocument(item)}
+                      disabled={deletingHash !== null}
+                      aria-label={
+                        deletingHash === item.hash
+                          ? `Deleting ${item.name}`
+                          : `Delete ${item.name}`
+                      }
+                      title={`Delete ${item.name}`}
+                    >
+                      {deletingHash === item.hash ? "Deleting…" : <TrashBinIcon />}
+                    </button>
+                  </div>
                 );
               })}
             </div>
           )}
-        </div>
+        </details>
 
         {doc ? (
           <>
@@ -381,6 +497,16 @@ export default function App() {
         )}
       </section>
 
+      <div
+        className="pane-resizer"
+        title="Change the width of the panes"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={resizePanes}
+      />
+
       <section className="pane chat-pane" aria-label="Conversation">
         <div className="chat-scroll" role="log" aria-live="polite">
           {!doc && (
@@ -395,7 +521,12 @@ export default function App() {
                 <>
                   <span className="avatar"><SparkIcon /></span>
                   <div className="msg-body">
-                    {m.error ? <p>{m.content}</p> : <ReactMarkdown>{m.content}</ReactMarkdown>}
+                    {m.error ? <p>{m.content}</p> : <ReactMarkdown
+                                                      remarkPlugins={[remarkMath]}
+                                                      rehypePlugins={[rehypeKatex]}
+                                                    >
+                                                      {m.content}
+                                                    </ReactMarkdown>}
                     <div className="msg-actions">
                       {m.error ? (
                         <button className="link-btn" onClick={() => ask(m.question, { retryOf: m.id })}>

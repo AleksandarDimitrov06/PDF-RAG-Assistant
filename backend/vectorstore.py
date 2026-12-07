@@ -98,3 +98,26 @@ class QdrantService:
             ]
         )
         return vector_store.as_retriever(search_kwargs={"k": 4, "filter": session_filter})
+
+
+    def delete_pdf_from_database(self, session_id: str, document_hash: str):
+        if not self.client.collection_exists(self.collection_name):
+            return
+        
+        document_filter = Filter(
+            must=[
+                FieldCondition(
+                    key="metadata.session_id",
+                    match=MatchValue(value=session_id),
+                ),
+                FieldCondition(
+                    key="metadata.document_hash",
+                    match=MatchValue(value=document_hash),
+                ),
+            ]
+        )
+
+        self.client.delete(
+            collection_name=self.collection_name,
+            points_selector=document_filter,
+        )

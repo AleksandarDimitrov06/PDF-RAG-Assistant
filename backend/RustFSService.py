@@ -70,3 +70,14 @@ class RustFSService:
                 return None
             else:
                 raise
+
+
+    def delete_pdf(self, session_id: str, document_hash: str, filename: str):
+        object_key = f"{session_id}/{document_hash}/{filename}"
+        try:
+            self.client.delete_object(Bucket=self.bucket, Key=object_key)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "NoSuchKey":
+                return False
+            else:
+                raise
