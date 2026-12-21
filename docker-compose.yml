@@ -26,6 +26,21 @@ services:
       - rustfs_data:/data
     restart: unless-stopped
 
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pdf_rag}
+      POSTGRES_USER: ${POSTGRES_USER:-pdf_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
   fastapi:
     build: .
     container_name: fastapi_rag_api
@@ -38,9 +53,14 @@ services:
       QDRANT_URL: http://qdrant:6333
       RUSTFS_ENDPOINT: http://rustfs:9000
       RUSTFS_BUCKET: documents
+      POSTGRES_HOST: postgres
     depends_on:
-      - qdrant
-      - rustfs
+      qdrant:
+        condition: service_started
+      rustfs:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
   frontend:
@@ -55,4 +75,5 @@ services:
 volumes:
   qdrant_data:
   rustfs_data:
+  postgres_data:
   

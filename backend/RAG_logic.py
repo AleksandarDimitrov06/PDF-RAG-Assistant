@@ -3,13 +3,13 @@ from langchain_classic.chains.retrieval import create_retrieval_chain
 from langchain_classic.chains.combine_documents import create_stuff_documents_chain
 from langchain_core.prompts import ChatPromptTemplate,MessagesPlaceholder
 from langchain_core.runnables.history import RunnableWithMessageHistory
-from backend.memory import get_session_history
 
 
 class RAGCore:
-    def __init__(self,llms_service):
+    def __init__(self,llms_service, history_factory):
         self._llm = llms_service.llm
         self._question_rewrite_llm = llms_service.question_rewrite_llm
+        self._history_factory = history_factory
 
         self._question_prompt = ChatPromptTemplate.from_messages([
             ("system",
@@ -23,9 +23,8 @@ class RAGCore:
 
         self._answer_prompt = ChatPromptTemplate.from_messages([
             ("system",
-                "You are a helpful assistant. Answer the question using ONLY the "
-                "context below. Be concise. If the answer is not in the context "
-                "say: 'I don't have that information'."
+                "You are a helpful PDF chat-bot assistant. Answer the question using ONLY the "
+                "given context or the chat history. Be concise, preserve exact numbers/terms, and refer to it naturally as 'the document'."
                 "\n\nContext:\n{context}"),
                 MessagesPlaceholder("chat_history"),
             ("human", "{input}"),
@@ -53,7 +52,7 @@ class RAGCore:
 
         return RunnableWithMessageHistory(
             rag_chain, 
-            get_session_history, 
+            self._history_factory, 
             input_messages_key="input", 
             history_messages_key="chat_history",
             output_messages_key="answer",

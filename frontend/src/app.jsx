@@ -7,21 +7,6 @@ import "katex/dist/katex.min.css";
 
 const API = "/api"; // proxied to FastAPI by vite.config.js
 
-// Persisted so a page refresh keeps the same session.
-// (Your Streamlit code used a fixed "test_session_id"; swap it in here if you need that.)
-function getSessionId() {
-  // try {
-  //   let id = localStorage.getItem("rag_session_id");
-  //   if (!id) {
-  //     id = crypto.randomUUID();
-  //     localStorage.setItem("rag_session_id", id);
-  //   }
-  //   return id;
-  // } catch {
-  //   return crypto.randomUUID();
-  // }
-  return "test_session_id";
-}
 
 async function readError(res) {
   try {
@@ -32,6 +17,15 @@ async function readError(res) {
   }
   return `Request failed (${res.status}).`;
 }
+
+
+async function apiFetch(url, token, options = {}) {
+  const headers = new Headers(options.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+
+  return fetch(url, { ...options, headers });
+}
+
 
 const newId = () => Math.random().toString(36).slice(2);
 
@@ -117,9 +111,15 @@ function formatFileSize(bytes) {
 }
 
 
-export default function App() {
-  const [sessionId] = useState(getSessionId);
-  const [doc, setDoc] = useState(null); // { name, hash, url }
+export default function App({token}) {
+  const [chatSessionId, setChatSessionId] = useState(null);
+  const [chatSessions, setChatSessions] = useState([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState("");
+  const sessionBootstrapStarted = useRef(false);
+  const [creatingSession, setCreatingSession] = useState(false);
+
+  const [selectedDocument, setDoc] = useState(null); // { name, hash, url }
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -135,10 +135,22 @@ export default function App() {
   const [deletingHash, setDeletingHash] = useState(null);
   const [deleteError, setDeleteError] = useState("");
 
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState("");
+  const previewRequestId = useRef(0);
+
   const fileInput = useRef(null);
   const endRef = useRef(null);
   const textareaRef = useRef(null);
   const blobUrls = useRef({}); // document_hash -> object URL for PDFs uploaded in this page visit
+
+  const [historyError, setHistoryError] = useState("");
+  const [sessionsPanelOpen, setSessionsPanelOpen] = useState(true);
+
+  const canAsk =
+    Boolean(chatSessionId) &&
+    documents.length > 0 &&
+    !documentsLoading;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -151,9 +163,48 @@ export default function App() {
     return () => Object.values(urls).forEach((u) => URL.revokeObjectURL(u));
   }, []);
 
+
   useEffect(() => {
+    if (sessionBootstrapStarted.current) return;
+    sessionBootstrapStarted.current = true;
+
+    async function loadOrCreateSession() {
+      try {
+        const response = await apiFetch(`${API}/sessions`, token);
+        if (!response.ok) throw new Error(await readError(response));
+
+        const sessions = await response.json();
+        setChatSessions(sessions);
+
+        if (sessions.length > 0) {
+          setChatSessionId(sessions[0].id);
+        } else {
+          const createdResponse = await apiFetch(`${API}/sessions`, token, {
+            method: "POST",
+          });
+          if (!createdResponse.ok) {
+            throw new Error(await readError(createdResponse));
+          }
+
+          const created = await createdResponse.json();
+          setChatSessions([created]);
+          setChatSessionId(created.id);
+        }
+      } catch (err) {
+        setSessionsError(err.message);
+      } finally {
+        setSessionsLoading(false);
+      }
+    }
+
+    loadOrCreateSession();
+  }, [token]);
+
+  useEffect(() => {
+    if (!chatSessionId) return;
     loadDocuments();
-  }, [sessionId]);
+    loadMessages(chatSessionId);
+  }, [chatSessionId]);
 
   async function uploadFile(file) {
     if (!file) return;
@@ -166,8 +217,9 @@ export default function App() {
     try {
       const form = new FormData();
       form.append("file", file, file.name);
-      const res = await fetch(
-        `${API}/upload?session_id=${encodeURIComponent(sessionId)}`,
+      const res = await apiFetch(
+        `${API}/upload?session_id=${encodeURIComponent(chatSessionId)}`,
+        token,
         { method: "POST", body: form }
       );
       if (!res.ok) throw new Error(await readError(res));
@@ -177,14 +229,10 @@ export default function App() {
         URL.revokeObjectURL(blobUrls.current[result.document_hash]);
       }
       blobUrls.current[result.document_hash] = url;
+      previewRequestId.current += 1;
+      setPreviewLoading(false);
+      setPreviewError("");
       setDoc({ name: file.name, hash: result.document_hash, url });
-      setMessages([
-        {
-          id: newId(),
-          role: "system",
-          content: result.message || "Document ready.",
-        },
-      ]);
       await loadDocuments();
     } catch (err) {
       setUploadError(`Could not upload the PDF. ${err.message}`);
@@ -200,20 +248,22 @@ export default function App() {
     setDeleteError("");
     try {
       const params = new URLSearchParams({
-        session_id: sessionId,
+        session_id: chatSessionId,
         document_hash: item.hash,
         filename: item.name,
       });
-      const res = await fetch(`${API}/documents/file/delete?${params}`, {
-        method: "POST",
-      });
+      const res = await apiFetch(
+        `${API}/documents/file/delete?${params}`,
+        token,
+        { method: "POST" }
+      );
       if (!res.ok) throw new Error(await readError(res));
 
       setDocuments((prev) =>
         prev.filter((document) => !(document.hash === item.hash && document.name === item.name))
       );
 
-      if (doc?.hash === item.hash && doc?.name === item.name) {
+      if (selectedDocument?.hash === item.hash && selectedDocument?.name === item.name) {
         replaceDocument();
       }
 
@@ -235,12 +285,11 @@ export default function App() {
     });
     setPending(true);
     try {
-      const res = await fetch(`${API}/query`, {
+      const res = await apiFetch(`${API}/query`, token, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          session_id: sessionId,
-          document_hash: doc.hash,
+          session_id: chatSessionId,
           question,
         }),
       });
@@ -259,7 +308,7 @@ export default function App() {
 
   function submit() {
     const question = input.trim();
-    if (!question || pending || !doc) return;
+    if (!question || pending || !canAsk) return;
     setInput("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
     ask(question);
@@ -298,8 +347,9 @@ export default function App() {
     setDocumentsLoading(true);
     setDocumentsError("");
     try {
-      const res = await fetch(
-        `${API}/documents?session_id=${encodeURIComponent(sessionId)}`
+      const res = await apiFetch(
+        `${API}/documents?session_id=${encodeURIComponent(chatSessionId)}`,
+        token
       );
       if (!res.ok) throw new Error(await readError(res));
       const data = await res.json();
@@ -319,16 +369,53 @@ export default function App() {
     }
   }
 
-  function selectDocument(item) {
-    if (pending || doc?.hash === item.hash) return;
-    setUploadError("");
+  async function selectDocument(item) {
+    if (pending || selectedDocument?.hash === item.hash) return;
 
-    const previewUrl = blobUrls.current[item.hash] || `${API}/documents/file?session_id=${encodeURIComponent(sessionId)}&document_hash=${encodeURIComponent(item.hash)}&filename=${encodeURIComponent(item.name)}`;
+    const requestId = ++previewRequestId.current;
+    setPreviewError("");
 
-    setDoc({ name: item.name, hash: item.hash, url: previewUrl });
-    setMessages([
-      { id: newId(), role: "system", content: `Now asking about ${item.name}.` },
-    ]);
+    const cachedUrl = blobUrls.current[item.hash];
+    if (cachedUrl) {
+      setPreviewLoading(false);
+      setDoc({ name: item.name, hash: item.hash, url: cachedUrl });
+      return;
+    }
+
+    setPreviewLoading(true);
+    setDoc({ name: item.name, hash: item.hash, url: null });
+
+    try {
+      const params = new URLSearchParams({
+        session_id: chatSessionId,
+        document_hash: item.hash,
+        filename: item.name,
+      });
+      const response = await apiFetch(
+        `${API}/documents/file?${params}`,
+        token
+      );
+      if (!response.ok) throw new Error(await readError(response));
+
+      const url = URL.createObjectURL(await response.blob());
+
+    
+      if (requestId !== previewRequestId.current) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+
+      blobUrls.current[item.hash] = url;
+      setDoc({ name: item.name, hash: item.hash, url });
+    } catch (err) {
+      if (requestId === previewRequestId.current) {
+        setPreviewError(err.message || "Could not load the PDF preview.");
+      }
+    } finally {
+      if (requestId === previewRequestId.current) {
+        setPreviewLoading(false);
+      }
+    }
   }
 
   function resizePanes(e) {
@@ -336,35 +423,246 @@ export default function App() {
     if (!app || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
 
     const rect = app.getBoundingClientRect();
-    const contentWidth = rect.width - 28; // .app има padding 14px от двете страни
-    const maxDocWidth = contentWidth - 10 - 360; // разделител 10px, чат минимум 360px
+    const contentWidth = rect.width - 28; 
+    const sidebarWidth = sessionsPanelOpen ? 220 : 0;
+    const maxDocWidth = contentWidth - sidebarWidth - 10 - 360;
 
     if (maxDocWidth < 300) return;
 
-    const requestedWidth = e.clientX - rect.left - 14;
+    const requestedWidth = rect.right - e.clientX - 14 - 10;
     setDocPaneWidth(Math.min(Math.max(requestedWidth, 300), maxDocWidth));
   }
 
+  async function createChatSession() {
+    setSessionsError("");
+    setCreatingSession(true);
+
+    try {
+      const response = await apiFetch(`${API}/sessions`, token, {
+        method: "POST",
+      });
+      if (!response.ok) throw new Error(await readError(response));
+
+      const created = await response.json();
+      setChatSessions((current) => [created, ...current]);
+      setChatSessionId(created.id);
+
+      previewRequestId.current += 1;
+      setPreviewLoading(false);
+      setPreviewError("");
+
+      setDoc(null);
+      setDocuments([]);
+      setMessages([]);
+    } catch (err) {
+      setSessionsError(err.message || "Could not create a chat.");
+    } finally {
+      setCreatingSession(false);
+    }
+  }
+
+  function selectChatSession(session) {
+    if (session.id === chatSessionId) return;
+
+    previewRequestId.current += 1;
+    setPreviewLoading(false);
+    setPreviewError("");
+
+    setChatSessionId(session.id);
+    setDoc(null);
+    setDocuments([]);
+    setMessages([]);
+    setUploadError("");
+    setDocumentsError("");
+  }
+
+
+
+  async function loadMessages(sessionId) {
+    setHistoryError("");
+
+    try {
+      const response = await apiFetch(
+        `${API}/sessions/${encodeURIComponent(sessionId)}/messages`,
+        token
+      );
+      if (!response.ok) throw new Error(await readError(response));
+
+      const savedMessages = await response.json();
+      setMessages(
+        savedMessages.map((message) => ({
+          id: message.id,
+          role: message.role,
+          content: message.content,
+        }))
+      );
+    } catch (err) {
+      setHistoryError(err.message || "Could not load chat messages.");
+    }
+  }
+
   return (
-    <div 
-      className="app"
+    <div
+      className={`app ${sessionsPanelOpen ? "" : "sessions-collapsed"}`}
       ref={appRef}
       style={{
         "--doc-pane-width": docPaneWidth ? `${docPaneWidth}px` : undefined,
       }}
     >
+      <aside
+        id="chat-sessions"
+        className="pane session-sidebar"
+        aria-label="Chat sessions"
+      >
+        <header className="session-sidebar-head">
+          <h1>Chats</h1>
+          <button
+            className="btn"
+            type="button"
+            onClick={createChatSession}
+            disabled={sessionsLoading || creatingSession}
+          >
+            {creatingSession ? "Creating…" : "New chat"}
+          </button>
+        </header>
+
+        {sessionsLoading ? (
+          <p className="session-state">Loading chats…</p>
+        ) : sessionsError ? (
+          <p className="session-state is-error" role="alert">{sessionsError}</p>
+        ) : (
+          <nav className="session-list" aria-label="Your chats">
+            {chatSessions.map((session) => (
+              <button
+                key={session.id}
+                className={`session-item ${
+                  session.id === chatSessionId ? "is-active" : ""
+                }`}
+                type="button"
+                onClick={() => selectChatSession(session)}
+                aria-current={session.id === chatSessionId ? "page" : undefined}
+              >
+                Chat · {new Date(session.created_at).toLocaleDateString()}
+              </button>
+            ))}
+          </nav>
+        )}
+      </aside>
+
+      <button
+        className="sessions-toggle"
+        type="button"
+        onClick={() => setSessionsPanelOpen((open) => !open)}
+        aria-label={
+          sessionsPanelOpen ? "Hide chat sessions" : "Show chat sessions"
+        }
+        aria-expanded={sessionsPanelOpen}
+        aria-controls="chat-sessions"
+        title={sessionsPanelOpen ? "Hide chat sessions" : "Show chat sessions"}
+      >
+        <ChevronIcon />
+      </button>
+
+      <section className="pane chat-pane" aria-label="Conversation">
+        <div className="chat-scroll" role="log" aria-live="polite">
+          {documents.length === 0 && (
+            <p className="empty">Upload a PDF, then ask questions about it here.</p>
+          )}
+          {documents.length > 0 && messages.length === 0 && (
+            <p className="empty">Ask a question about any PDF in this chat.</p>
+          )}
+          {historyError && <p className="error" role="alert">{historyError}</p>}
+
+          {messages.map((m) => (
+            <article key={m.id} className={`msg ${m.role} ${m.error ? "failed" : ""}`}>
+              {m.role === "user" && <p>{m.content}</p>}
+              {m.role === "system" && <p>{m.content}</p>}
+              {m.role === "assistant" && (
+                <>
+                  <span className="avatar"><SparkIcon /></span>
+                  <div className="msg-body">
+                    {m.error ? <p>{m.content}</p> : <ReactMarkdown
+                                                      remarkPlugins={[remarkMath]}
+                                                      rehypePlugins={[rehypeKatex]}
+                                                    >
+                                                      {m.content}
+                                                    </ReactMarkdown>}
+                    <div className="msg-actions">
+                      {m.error ? (
+                        <button className="link-btn" onClick={() => ask(m.question, { retryOf: m.id })}>
+                          Try again
+                        </button>
+                      ) : (
+                        <button className="link-btn" onClick={() => copy(m)}>
+                          {copiedId === m.id ? "Copied" : "Copy"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </article>
+          ))}
+
+          {pending && (
+            <div className="msg assistant" aria-label="Assistant is thinking">
+              <span className="avatar"><SparkIcon /></span>
+              <span className="dots"><i /><i /><i /></span>
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+
+        <div className="composer">
+          <div className="composer-row">
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={input}
+              onChange={onInput}
+              onKeyDown={onKeyDown}
+              placeholder={canAsk ? "Ask a question about the PDFs in this chat" : "Upload a PDF to start"}
+              disabled={!canAsk}
+              aria-label="Your question"
+            />
+            <button
+              className="btn send"
+              onClick={submit}
+              disabled={!canAsk || pending || !input.trim()}
+              aria-label="Ask"
+              title="Ask"
+            >
+              <SendIcon />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div
+        className="pane-resizer"
+        title="Change the width of the panes"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={resizePanes}
+      />
+
       <section className="pane doc-pane" aria-label="Document">
         <header className="pane-head">
           <div className="brand">
             <span className="brand-mark"><FileIcon /></span>
             <h1>PDF Assistant</h1>
           </div>
-          {doc && (
-            <button className="link-btn" onClick={replaceDocument}>
-              <SwapIcon />
-              Replace PDF
-            </button>
-          )}
+          <button
+            className="link-btn"
+            type="button"
+            onClick={() => fileInput.current?.click()}
+            disabled={!chatSessionId || uploading}
+          >
+            <UploadIcon />
+            Add document to session
+          </button>
         </header>
         
         <details className="document-library">
@@ -373,8 +671,8 @@ export default function App() {
               <span className="section-label">Session documents</span>
               <span className="document-count">{documents.length}</span>
             </span>
-            <span className="document-library-current" title={doc?.name ?? ""}>
-              {doc?.name ?? "No document selected"}
+            <span className="document-library-current" title={selectedDocument?.name ?? ""}>
+              {selectedDocument?.name ?? "No document selected"}
             </span>
             <span className="document-library-chevron"><ChevronIcon /></span>
           </summary>
@@ -392,7 +690,7 @@ export default function App() {
           ) : (
             <div className="document-list">
               {documents.map((item) => {
-                const active = doc?.hash === item.hash;
+                const active = selectedDocument?.hash === item.hash;
                 return (
                   <div
                     className="document-card-row"
@@ -441,17 +739,32 @@ export default function App() {
           )}
         </details>
 
-        {doc ? (
-          <>
-            {doc.url ? (
-              <iframe className="viewer" src={doc.url} title={doc.name} />
-            ) : (
-              <div className="viewer viewer-empty">
-                <p>Preview isn't available for documents from an earlier visit.</p>
-                <p>You can still ask questions about it.</p>
-              </div>
-            )}
-          </>
+        <input
+            ref={fileInput}
+            type="file"
+            accept="application/pdf,.pdf"
+            hidden
+            onChange={(e) => {
+              uploadFile(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+
+
+        {selectedDocument ? (
+          selectedDocument.url ? (
+            <iframe
+              className="viewer"
+              src={selectedDocument.url}
+              title={selectedDocument.name}
+            />
+          ) : (
+            <div className="viewer viewer-empty" role={previewError ? "alert" : undefined}>
+              {previewLoading
+                ? <p>Loading PDF preview…</p>
+                : <p>{previewError || "Preview is unavailable."}</p>}
+            </div>
+          )
         ) : (
           <div
             className={`dropzone ${dragging ? "is-dragging" : ""}`}
@@ -483,105 +796,10 @@ export default function App() {
               </>
             )}
             {uploadError && <p className="error" role="alert">{uploadError}</p>}
-            <input
-              ref={fileInput}
-              type="file"
-              accept="application/pdf,.pdf"
-              hidden
-              onChange={(e) => {
-                uploadFile(e.target.files?.[0]);
-                e.target.value = "";
-              }}
-            />
           </div>
         )}
       </section>
-
-      <div
-        className="pane-resizer"
-        title="Change the width of the panes"
-        onPointerDown={(e) => {
-          e.preventDefault();
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={resizePanes}
-      />
-
-      <section className="pane chat-pane" aria-label="Conversation">
-        <div className="chat-scroll" role="log" aria-live="polite">
-          {!doc && (
-            <p className="empty">Upload a PDF, then ask questions about it here.</p>
-          )}
-
-          {messages.map((m) => (
-            <article key={m.id} className={`msg ${m.role} ${m.error ? "failed" : ""}`}>
-              {m.role === "user" && <p>{m.content}</p>}
-              {m.role === "system" && <p>{m.content}</p>}
-              {m.role === "assistant" && (
-                <>
-                  <span className="avatar"><SparkIcon /></span>
-                  <div className="msg-body">
-                    {m.error ? <p>{m.content}</p> : <ReactMarkdown
-                                                      remarkPlugins={[remarkMath]}
-                                                      rehypePlugins={[rehypeKatex]}
-                                                    >
-                                                      {m.content}
-                                                    </ReactMarkdown>}
-                    <div className="msg-actions">
-                      {m.error ? (
-                        <button className="link-btn" onClick={() => ask(m.question, { retryOf: m.id })}>
-                          Try again
-                        </button>
-                      ) : (
-                        <button className="link-btn" onClick={() => copy(m)}>
-                          {copiedId === m.id ? "Copied" : "Copy"}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </>
-              )}
-            </article>
-          ))}
-
-          {pending && (
-            <div className="msg assistant" aria-label="Assistant is thinking">
-              <span className="avatar"><SparkIcon /></span>
-              <span className="dots"><i /><i /><i /></span>
-            </div>
-          )}
-          <div ref={endRef} />
-        </div>
-
-        <div className="composer">
-          {messages.length > 1 && (
-            <button className="link-btn clear" onClick={() => setMessages(messages.slice(0, 1))}>
-              Clear chat
-            </button>
-          )}
-          <div className="composer-row">
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={input}
-              onChange={onInput}
-              onKeyDown={onKeyDown}
-              placeholder={doc ? "Ask a question about the PDF" : "Upload a PDF to start"}
-              disabled={!doc}
-              aria-label="Your question"
-            />
-            <button
-              className="btn send"
-              onClick={submit}
-              disabled={!doc || pending || !input.trim()}
-              aria-label="Ask"
-              title="Ask"
-            >
-              <SendIcon />
-            </button>
-          </div>
-        </div>
-      </section>
+      
     </div>
   );
 }

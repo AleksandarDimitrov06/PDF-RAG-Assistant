@@ -45,4 +45,34 @@ class Settings:
     def rustfs_secret_key(self) -> str:
         return os.getenv("RUSTFS_SECRET_KEY", "")
 
+    @property
+    def postgres_host(self) -> str:
+        return os.getenv("POSTGRES_HOST", "localhost")
+
+    @property
+    def postgres_port(self) -> int:
+        return int(os.getenv("POSTGRES_PORT", "5432"))
+
+    @property
+    def postgres_db(self) -> str:
+        return os.getenv("POSTGRES_DB", "pdf_rag")
+
+    @property
+    def postgres_user(self) -> str:
+        return os.getenv("POSTGRES_USER", "pdf_user")
+
+    @property
+    def postgres_password(self) -> str:
+        password = os.getenv("POSTGRES_PASSWORD")
+        if not password:
+            raise RuntimeError("POSTGRES_PASSWORD must be set")
+        return password
+
+    @property
+    def jwt_secret_key(self):
+        secret = os.getenv("JWT_SECRET_KEY")
+        if not secret:
+            raise RuntimeError("JWT_SECRET_KEY must be set")
+        return secret
+
 settings = Settings()

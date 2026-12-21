@@ -38,15 +38,132 @@ button, textarea { font: inherit; color: inherit; }
 * { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
 
 .app {
+  --sessions-sidebar-width: 180px;
+  position: relative;
   height: 100dvh;
   display: grid;
   grid-template-columns:
-    minmax(300px, var(--doc-pane-width, 5fr))
+    var(--sessions-sidebar-width)
+    minmax(0, 1.8fr)
     10px
-    minmax(360px, 6fr);
+    minmax(300px, var(--doc-pane-width, 1fr));
   gap: 0;
   padding: 14px;
+  transition: grid-template-columns 0.22s ease;
 }
+
+.app.sessions-collapsed {
+  --sessions-sidebar-width: 0px;
+}
+
+.session-sidebar {
+  padding: 16px 10px;
+  gap: 12px;
+  margin-right: 10px;
+  transition: opacity 0.16s ease, padding 0.22s ease, margin 0.22s ease;
+}
+
+.sessions-collapsed .session-sidebar {
+  min-width: 0;
+  width: 0;
+  padding: 0;
+  margin: 0;
+  border-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.sessions-toggle {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: calc(14px + var(--sessions-sidebar-width) - 15px);
+  display: grid;
+  width: 30px;
+  height: 38px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(25, 18, 54, 0.94);
+  color: var(--muted);
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  transition: left 0.22s ease, color 0.15s, background 0.15s, border-color 0.15s;
+}
+.sessions-collapsed .sessions-toggle {
+  left: calc(14px + 4px);
+}
+
+.sessions-toggle:hover {
+  color: var(--ink);
+  background: var(--accent-strong);
+  border-color: var(--accent);
+}
+
+.sessions-toggle .icon {
+  transform: rotate(90deg);
+  transition: transform 0.2s ease;
+}
+
+.sessions-collapsed .sessions-toggle .icon {
+  transform: rotate(-90deg);
+}
+
+.session-sidebar-head {
+  display: grid;
+  gap: 12px;
+  padding: 0 6px;
+}
+
+.session-sidebar-head .btn {
+  width: 100%;
+}
+
+.session-list {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  overflow-y: auto;
+}
+
+.session-item {
+  width: 100%;
+  overflow: hidden;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.session-item:hover,
+.session-item.is-active {
+  background: var(--panel-raised);
+  color: var(--ink);
+}
+
+.session-item.is-active {
+  border-color: var(--line-strong);
+}
+
+.session-state {
+  margin: 0;
+  padding: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.session-state.is-error {
+  color: var(--danger);
+}
+
 
 .pane {
   background: var(--panel);
@@ -482,15 +599,95 @@ textarea:disabled { cursor: not-allowed; }
 }
 .send .icon { width: 18px; height: 18px; }
 
-@media (max-width: 800px) {
-  .app { grid-template-columns: 1fr; grid-template-rows: minmax(180px, 34dvh) 1fr; padding: 10px; gap: 10px; }
-  .pane-resizer{display:none;}
-  .chat-scroll { padding: 18px 16px 8px; }
-  .composer { padding: 8px 12px 14px; }
+@media (max-width: 920px) {
+  .app {
+    height: auto;
+    min-height: 100dvh;
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(120px, 18dvh) minmax(180px, 34dvh) minmax(360px, 1fr);
+    padding: 10px;
+    gap: 10px;
+  }
+
+  .session-sidebar {
+    margin-right: 0;
+  }
+
+  .sessions-collapsed {
+    grid-template-rows: 0 minmax(180px, 34dvh) minmax(360px, 1fr);
+  }
+
+  .sessions-toggle {
+    top: 10px;
+    left: calc(10px + var(--sessions-sidebar-width) - 15px);
+    transform: translate(-50%, 0);
+  }
+  .sessions-collapsed .sessions-toggle {
+    left: calc(10px + 4px);
+  }
+  .pane-resizer {
+    display: none;
+  }
+
+  .chat-scroll {
+    padding: 18px 16px 8px;
+  }
+
+  .composer {
+    padding: 8px 12px 14px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .dots i, .spinner { animation-duration: 3s; }
   .msg { animation: none; }
   .dropzone, .btn, .composer-row, .document-library-chevron { transition: none; }
+  .app, .session-sidebar, .sessions-toggle, .sessions-toggle .icon { transition: none; }
+}
+
+
+/* ------------------------------- authentication page ------------------------------- */
+.auth-page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.auth-card {
+  width: min(100%, 400px);
+  display: grid;
+  gap: 12px;
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+.auth-card h1,
+.auth-card p {
+  margin: 0;
+}
+
+.auth-card label {
+  margin-top: 8px;
+}
+
+.auth-card input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel-raised);
+  color: var(--ink);
+  font: inherit;
+}
+
+.auth-submit {
+  margin-top: 8px;
+}
+
+.auth-switch {
+  justify-content: center;
 }

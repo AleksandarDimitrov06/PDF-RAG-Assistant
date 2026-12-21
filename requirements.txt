@@ -11,3 +11,8 @@ fastapi
 boto3
 uvicorn
 python-multipart
+SQLAlchemy
+psycopg[binary]
+pwdlib[argon2]
+PyJWT
+email-validator

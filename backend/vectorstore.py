@@ -82,7 +82,7 @@ class QdrantService:
 
 
 
-    def get_retriever(self, session_id: str, document_hash: str):
+    def get_retriever(self, session_id: str):
         vector_store = self._get_vector_store()
 
         session_filter = Filter(
@@ -90,10 +90,6 @@ class QdrantService:
                 FieldCondition(
                     key="metadata.session_id",
                     match=MatchValue(value=session_id)
-                ),
-                FieldCondition(
-                    key="metadata.document_hash",
-                    match=MatchValue(value=document_hash)
                 )
             ]
         )
