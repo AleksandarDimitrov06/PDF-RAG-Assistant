@@ -117,3 +117,22 @@ class QdrantService:
             collection_name=self.collection_name,
             points_selector=document_filter,
         )
+
+
+    def delete_session_from_database(self, session_id: str):
+        if not self.client.collection_exists(self.collection_name):
+            return
+
+        session_filter = Filter(
+            must=[
+                FieldCondition(
+                    key="metadata.session_id",
+                    match=MatchValue(value=session_id),
+                ),
+            ]
+        )
+
+        self.client.delete(
+            collection_name=self.collection_name,
+            points_selector=session_filter,
+        )

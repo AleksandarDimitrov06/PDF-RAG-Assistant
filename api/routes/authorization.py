@@ -2,10 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from api.schemas import LoginRequest, RegisterRequest, TokenResponse
-from api.dependencies import get_database_session
+from api.schemas import LoginRequest, RegisterRequest, TokenResponse, DeleteAccountRequest
+from api.dependencies import get_database_session, AppDependencies, get_app_dependencies, get_current_user
 from backend.authorization_service import create_access_token, hash_password, verify_password
-from backend.database_models import User
+from backend.database_models import User, ChatSession
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -56,3 +56,36 @@ def login(
 
 
 
+
+@router.post("/delete", status_code=204)
+def delete_account(
+    data: DeleteAccountRequest,
+    dependencies: AppDependencies = Depends(get_app_dependencies),
+    database: Session = Depends(get_database_session),
+    current_user: User = Depends(get_current_user),
+):
+    if not verify_password(data.password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Incorrect password",
+        )
+
+    sessions = database.scalars(
+        select(ChatSession).where(ChatSession.user_id == current_user.id)
+    ).all()
+
+    for chat_session in sessions:
+        session_id = str(chat_session.id)
+        documents = dependencies.rustfs_service.get_pdfs_from_session(session_id)
+
+        dependencies.vector_service.delete_session_from_database(session_id)
+
+        for document in documents:
+            dependencies.rustfs_service.delete_pdf(
+                session_id,
+                document["document_hash"],
+                document["filename"],
+            )
+
+    database.delete(current_user)
+    database.commit()

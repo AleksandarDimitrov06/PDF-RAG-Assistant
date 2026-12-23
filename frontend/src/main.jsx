@@ -15,8 +15,13 @@ function Root() {
     setToken(accessToken);
   }
 
+  function handleLogout() {
+    sessionStorage.removeItem("access_token");
+    setToken(null);
+  }
+
   return token
-    ? <App token={token}/>
+    ? <App token={token} onLogout={handleLogout} />
     : <AuthPage onAuthenticated={handleAuthenticated} />;
 }
 

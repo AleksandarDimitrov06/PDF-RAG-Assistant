@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, delete
 from sqlalchemy.orm import Session
-from api.dependencies import get_current_user, get_database_session
+from api.dependencies import get_current_user, get_database_session, get_app_dependencies, AppDependencies
 from api.schemas import ChatSessionResponse, ChatMessageResponse
 from backend.database_models import User, ChatSession
 from uuid import UUID
@@ -73,3 +73,37 @@ def list_session_messages(
         )
         for row in rows
     ]
+
+
+
+@router.post("/{session_id}/delete", status_code=204)
+def delete_session(
+    session_id: UUID,
+    dependencies: AppDependencies = Depends(get_app_dependencies),
+    database: Session = Depends(get_database_session),
+    current_user: User = Depends(get_current_user),
+) -> None:
+    chat_session = database.scalar(
+        select(ChatSession).where(
+            ChatSession.id == session_id,
+            ChatSession.user_id == current_user.id,
+        )
+    )
+    if chat_session is None:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+
+    session_id_str = str(session_id)
+    documents = dependencies.rustfs_service.get_pdfs_from_session(session_id_str)
+
+    dependencies.vector_service.delete_session_from_database(session_id_str)
+
+    for document in documents:
+        dependencies.rustfs_service.delete_pdf(
+            session_id_str,
+            document["document_hash"],
+            document["filename"],
+        )
+
+
+    database.delete(chat_session)
+    database.commit()

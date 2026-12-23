@@ -61,14 +61,6 @@ const UploadIcon = () => (
     <path d="M5 20h14" />
   </Icon>
 );
-const SwapIcon = () => (
-  <Icon>
-    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-    <path d="M21 3v5h-5" />
-    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-    <path d="M3 21v-5h5" />
-  </Icon>
-);
 const SendIcon = () => (
   <Icon>
     <path d="M12 19V5" />
@@ -78,11 +70,6 @@ const SendIcon = () => (
 const ChevronIcon = () => (
   <Icon>
     <path d="m6 9 6 6 6-6" />
-  </Icon>
-);
-const CheckIcon = () => (
-  <Icon>
-    <path d="m5 12.5 4.5 4.5L19 7.5" />
   </Icon>
 );
 const SparkIcon = () => (
@@ -97,6 +84,13 @@ const TrashBinIcon = () =>(
     <path d="M10 11v6M14 11v6" />
   </Icon>
 )
+const UserIcon = () => (
+  <Icon>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M5 21a7 7 0 0 1 14 0" />
+  </Icon>
+);
+
 
 function formatFileSize(bytes) {
   if (!bytes) return "0 KB";
@@ -111,13 +105,15 @@ function formatFileSize(bytes) {
 }
 
 
-export default function App({token}) {
+export default function App({token, onLogout}) {
   const [chatSessionId, setChatSessionId] = useState(null);
   const [chatSessions, setChatSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [sessionsError, setSessionsError] = useState("");
   const sessionBootstrapStarted = useRef(false);
   const [creatingSession, setCreatingSession] = useState(false);
+  const [deletingSessionId, setDeletingSessionId] = useState(null);
+  const [sessionDeleteError, setSessionDeleteError] = useState("");
 
   const [selectedDocument, setDoc] = useState(null); // { name, hash, url }
   const [uploading, setUploading] = useState(false);
@@ -134,6 +130,11 @@ export default function App({token}) {
   const appRef = useRef(null);
   const [deletingHash, setDeletingHash] = useState(null);
   const [deleteError, setDeleteError] = useState("");
+
+  const [accountDeleteOpen, setAccountDeleteOpen] = useState(false);
+  const [accountDeletePassword, setAccountDeletePassword] = useState("");
+  const [accountDeleteError, setAccountDeleteError] = useState("");
+  const [accountDeleteBusy, setAccountDeleteBusy] = useState(false);
 
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState("");
@@ -208,6 +209,12 @@ export default function App({token}) {
 
   async function uploadFile(file) {
     if (!file) return;
+
+    if (!chatSessionId) {
+      setUploadError("Create a chat before uploading a PDF.");
+      return;
+    }
+
     if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
       setUploadError("That file isn't a PDF. Choose a .pdf file.");
       return;
@@ -478,6 +485,55 @@ export default function App({token}) {
 
 
 
+  async function deleteChatSession(session) {
+    const date = new Date(session.created_at).toLocaleString();
+
+    if (
+      !window.confirm(
+        `Delete the chat from ${date}? Its messages and documents will also be deleted.`
+      )
+    ) {
+      return;
+    }
+
+    setDeletingSessionId(session.id);
+    setSessionDeleteError("");
+
+    try {
+      const response = await apiFetch(
+        `${API}/sessions/${encodeURIComponent(session.id)}/delete`,
+        token,
+        { method: "POST" }
+      );
+      if (!response.ok) throw new Error(await readError(response));
+
+      const remaining = chatSessions.filter((item) => item.id !== session.id);
+      setChatSessions(remaining);
+
+      if (session.id === chatSessionId) {
+        if (remaining.length > 0) {
+          selectChatSession(remaining[0]);
+        } else {
+            previewRequestId.current += 1;
+            setPreviewLoading(false);
+            setPreviewError("");
+            setChatSessionId(null);
+            setDoc(null);
+            setDocuments([]);
+            setMessages([]);
+            setUploadError("");
+            setDocumentsError("");
+            setHistoryError("");
+        }
+      }
+    } catch (err) {
+      setSessionDeleteError(err.message || "Could not delete the chat.");
+    } finally {
+      setDeletingSessionId(null);
+    }
+  }
+
+
   async function loadMessages(sessionId) {
     setHistoryError("");
 
@@ -500,6 +556,28 @@ export default function App({token}) {
       setHistoryError(err.message || "Could not load chat messages.");
     }
   }
+
+  async function submitAccountDeletion(event) {
+  event.preventDefault();
+  setAccountDeleteBusy(true);
+  setAccountDeleteError("");
+
+  try {
+    const response = await apiFetch(`${API}/auth/delete`, token, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: accountDeletePassword }),
+    });
+
+    if (!response.ok) throw new Error(await readError(response));
+  } catch (err) {
+    setAccountDeleteError(err.message || "Could not delete the account.");
+    setAccountDeleteBusy(false);
+    return;
+  }
+
+  onLogout();
+}
 
   return (
     <div
@@ -532,21 +610,80 @@ export default function App({token}) {
           <p className="session-state is-error" role="alert">{sessionsError}</p>
         ) : (
           <nav className="session-list" aria-label="Your chats">
+            {sessionDeleteError && (
+              <p className="session-state is-error" role="alert">
+                {sessionDeleteError}
+              </p>
+            )}
+
             {chatSessions.map((session) => (
-              <button
-                key={session.id}
-                className={`session-item ${
+              <div
+                className={`session-row ${
                   session.id === chatSessionId ? "is-active" : ""
                 }`}
-                type="button"
-                onClick={() => selectChatSession(session)}
-                aria-current={session.id === chatSessionId ? "page" : undefined}
+                key={session.id}
               >
-                Chat · {new Date(session.created_at).toLocaleDateString()}
-              </button>
+                <button
+                  className="session-item"
+                  type="button"
+                  onClick={() => selectChatSession(session)}
+                  aria-current={session.id === chatSessionId ? "page" : undefined}
+                >
+                  {new Date(session.created_at).toLocaleDateString(undefined, {
+                    dateStyle: "medium",
+                  })}
+                  <br />
+                  {new Date(session.created_at).toLocaleTimeString(undefined, {
+                    timeStyle: "short",
+                  })}
+                </button>
+
+                <button
+                  className="session-delete"
+                  type="button"
+                  onClick={() => deleteChatSession(session)}
+                  aria-label={`Delete chat from ${new Date(session.created_at).toLocaleString()}`}
+                  title="Delete chat"
+                >
+                  <TrashBinIcon />
+                </button>
+              </div>
             ))}
           </nav>
         )}
+        <footer className="account-footer">
+          <details className="account-menu">
+            <summary className="account-trigger">
+              <span className="account-avatar"><UserIcon /></span>
+              <span>Account</span>
+              <span className="account-menu-chevron"><ChevronIcon /></span>
+            </summary>
+
+            <div className="account-menu-popover">
+              <button
+                className="account-menu-item"
+                type="button"
+                onClick={onLogout}
+              >
+                Log out
+              </button>
+
+              <div className="account-menu-divider" />
+
+              <button
+                className="account-menu-item is-danger"
+                type="button"
+                onClick={() => {
+                  setAccountDeletePassword("");
+                  setAccountDeleteError("");
+                  setAccountDeleteOpen(true);
+                }}
+              >
+                Delete account
+              </button>
+            </div>
+          </details>
+        </footer>
       </aside>
 
       <button
@@ -565,10 +702,27 @@ export default function App({token}) {
 
       <section className="pane chat-pane" aria-label="Conversation">
         <div className="chat-scroll" role="log" aria-live="polite">
-          {documents.length === 0 && (
+          {!sessionsLoading &&
+            !sessionsError &&
+            chatSessions.length === 0 && (
+              <div className="empty">
+                <p>No chats yet. Create a chat to upload PDFs and ask questions.</p>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={createChatSession}
+                  disabled={creatingSession}
+                >
+                  {creatingSession ? "Creating…" : "Create a chat"}
+                </button>
+              </div>
+            )}
+
+          {chatSessionId && documents.length === 0 && (
             <p className="empty">Upload a PDF, then ask questions about it here.</p>
           )}
-          {documents.length > 0 && messages.length === 0 && (
+
+          {chatSessionId && documents.length > 0 && messages.length === 0 && (
             <p className="empty">Ask a question about any PDF in this chat.</p>
           )}
           {historyError && <p className="error" role="alert">{historyError}</p>}
@@ -713,9 +867,6 @@ export default function App({token}) {
                           </span>
                         ) : null}
                       </span>
-                      {active && (
-                        <span className="document-card-check"><CheckIcon /></span>
-                      )}
                     </button>
 
                     <button
@@ -749,7 +900,12 @@ export default function App({token}) {
               e.target.value = "";
             }}
           />
-
+        {uploading && selectedDocument && (
+          <div className="upload-status" role="status" aria-live="polite">
+            <span className="spinner" aria-hidden="true" />
+            <span>Processing your PDF…</span>
+          </div>
+        )}
 
         {selectedDocument ? (
           selectedDocument.url ? (
@@ -770,16 +926,23 @@ export default function App({token}) {
             className={`dropzone ${dragging ? "is-dragging" : ""}`}
             onDragOver={(e) => {
               e.preventDefault();
-              setDragging(true);
+              if (chatSessionId && !uploading) setDragging(true);
             }}
             onDragLeave={() => setDragging(false)}
             onDrop={(e) => {
               e.preventDefault();
               setDragging(false);
-              uploadFile(e.dataTransfer.files?.[0]);
+              if (chatSessionId && !uploading) {
+                uploadFile(e.dataTransfer.files?.[0]);
+              }
             }}
           >
-            {uploading ? (
+            {!chatSessionId ? (
+              <>
+                <p className="dz-title">No active chat</p>
+                <p className="dz-sub">Create a chat before uploading a PDF.</p>
+              </>
+            ) : uploading ? (
               <>
                 <span className="spinner" aria-hidden="true" />
                 <p className="dz-title">Processing your PDF…</p>
@@ -790,7 +953,12 @@ export default function App({token}) {
                 <span className="dz-icon"><UploadIcon /></span>
                 <p className="dz-title">Drop a PDF here</p>
                 <p className="dz-sub">or</p>
-                <button className="btn" onClick={() => fileInput.current?.click()}>
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={!chatSessionId || uploading}
+                  onClick={() => fileInput.current?.click()}
+                >
                   Choose a file
                 </button>
               </>
@@ -800,6 +968,55 @@ export default function App({token}) {
         )}
       </section>
       
+        {accountDeleteOpen && (
+          <div className="account-dialog-backdrop">
+            <form
+              className="account-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="account-delete-title"
+              onSubmit={submitAccountDeletion}
+            >
+              <h2 id="account-delete-title">Delete your account?</h2>
+              <p>This permanently deletes your account, chats, and uploaded documents.</p>
+
+              <label htmlFor="account-delete-password">Confirm your password</label>
+              <input
+                id="account-delete-password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={accountDeletePassword}
+                onChange={(event) => setAccountDeletePassword(event.target.value)}
+              />
+
+              {accountDeleteError && (
+                <p className="error" role="alert">{accountDeleteError}</p>
+              )}
+
+              <div className="account-dialog-actions">
+                <button
+                  className="link-btn"
+                  type="button"
+                  disabled={accountDeleteBusy}
+                  onClick={() => setAccountDeleteOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="btn account-delete-confirm"
+                  type="submit"
+                  disabled={accountDeleteBusy || !accountDeletePassword}
+                >
+                  {accountDeleteBusy ? "Deleting…" : "Delete account"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+
+
     </div>
   );
 }

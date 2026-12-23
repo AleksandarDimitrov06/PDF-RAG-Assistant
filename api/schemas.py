@@ -42,3 +42,7 @@ class ChatMessageResponse(BaseModel):
     role: str
     content: str
     created_at: datetime
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
