@@ -91,6 +91,13 @@ const UserIcon = () => (
   </Icon>
 );
 
+const LogOutIcon = () => (
+  <Icon>
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    <path d="m16 17 5-5-5-5" />
+    <path d="M21 12H9" />
+  </Icon>
+);
 
 function formatFileSize(bytes) {
   if (!bytes) return "0 KB";
@@ -271,7 +278,8 @@ export default function App({token, onLogout}) {
       );
 
       if (selectedDocument?.hash === item.hash && selectedDocument?.name === item.name) {
-        replaceDocument();
+        setDoc(null);
+        setUploadError("");
       }
 
       if (blobUrls.current[item.hash]) {
@@ -342,12 +350,6 @@ export default function App({token, onLogout}) {
     } catch {
       /* clipboard unavailable */
     }
-  }
-
-  function replaceDocument() {
-    setDoc(null);
-    setMessages([]);
-    setUploadError("");
   }
 
   async function loadDocuments() {
@@ -665,7 +667,7 @@ export default function App({token, onLogout}) {
                 type="button"
                 onClick={onLogout}
               >
-                Log out
+                <LogOutIcon /> Log out
               </button>
 
               <div className="account-menu-divider" />
@@ -679,7 +681,7 @@ export default function App({token, onLogout}) {
                   setAccountDeleteOpen(true);
                 }}
               >
-                Delete account
+                <TrashBinIcon /> Delete
               </button>
             </div>
           </details>

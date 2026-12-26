@@ -369,7 +369,10 @@ button, textarea { font: inherit; color: inherit; }
   color: var(--ink);
   text-align: left;
   cursor: pointer;
-}
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  }
 
 .account-menu-item:hover {
   background: var(--panel-raised);

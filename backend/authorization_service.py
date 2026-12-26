@@ -7,7 +7,7 @@ from backend.config import settings
 
 _password_hash = PasswordHash.recommended()
 _ALGORITHM = "HS256"
-_TOKEN_LIFETIME = timedelta(minutes=30)
+_TOKEN_LIFETIME = timedelta(hours=1)
 
 
 def hash_password(password: str) -> str:
